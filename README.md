@@ -1,6 +1,17 @@
 # Public Transport Data Warehouse
 
+[![CI](https://github.com/SaurabhRajendra7584/public-transport-data-warehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/SaurabhRajendra7584/public-transport-data-warehouse/actions/workflows/ci.yml)
+
 A portfolio-ready ELT project for turning public-transport trip records into tested route and service-day analytics. It includes a local, dependency-free reference pipeline, a dbt warehouse project for BigQuery, and a detailed delivery roadmap.
+
+## Status: what is real and what is not
+
+| Part | State |
+|---|---|
+| Local standard-library pipeline | Runs; tested in CI |
+| dbt project | Parsed in CI; model logic tested on DuckDB after translating the SQL with sqlglot |
+| BigQuery and GCS | Never run: no project is provisioned, so `dbt build` and the external table SQL are untested on real BigQuery |
+| Ingestion scheduling, dashboards, alerts | Planned only |
 
 ## What it answers
 
@@ -38,6 +49,25 @@ python -m pipeline run --input data\sample\trips.csv --output data\output
 python -m unittest discover -s tests -v
 ```
 
+The SQL test is skipped unless `duckdb` and `sqlglot` are installed.
+
+### Sample output
+
+Produced by running the command above on `data/sample/trips.csv` (synthetic, 5 rows):
+
+`gold/route_service_daily.csv`
+
+| service_date | route_id | trip_count | total_passengers | total_fare | average_arrival_delay_minutes | on_time_percentage |
+|---|---|---|---|---|---|---|
+| 2025-01-15 | R1 | 3 | 50 | 8.00 | 6.33 | 66.67 |
+| 2025-01-15 | R2 | 1 | 8 | 2.50 | -1.0 | 100.0 |
+
+`silver/rejected.csv` (selected columns)
+
+| source_row | reason | trip_id | passenger_count |
+|---|---|---|---|
+| 6 | passenger_count must be zero or greater | T005 | -1 |
+
 Outputs:
 
 - `bronze/trips.csv` — preserved copy of the input.
@@ -54,12 +84,11 @@ Requirements: a configured Google Cloud project, billing, BigQuery permissions, 
 
 1. Copy `profiles.yml.example` to `~/.dbt/profiles.yml` and set your project, dataset, and location.
 2. Create the raw external table using `infra/bigquery/01_external_table.sql`, replacing the sample GCS URI and table names.
-3. Install project dependencies and run:
+3. Install dbt and run (`build` creates the models and then tests them):
 
 ```powershell
 python -m pip install dbt-bigquery
 dbt debug --project-dir dbt
-dbt test --project-dir dbt
 dbt build --project-dir dbt
 ```
 
@@ -80,7 +109,9 @@ docs/PROJECT_PLAN.md         Detailed requirements, phases, and acceptance crite
 
 ## Data model
 
-The mart grain is one row per `service_date` and `route_id`. It includes trip count, total passengers, total fare, average arrival delay, on-time trip count, and on-time percentage. On-time is defined as arrival delay <= 5 minutes. An overnight arrival belongs to the service date on which the trip departed.
+The mart grain is one row per `service_date` and `route_id`. It includes trip count, total passengers, total fare, average arrival delay, on-time trip count, and on-time percentage. On-time is defined as arrival delay <= 5 minutes. An overnight arrival belongs to the service date on which the trip departed. Delay is the nearest-day difference between actual and scheduled arrival, which assumes the true delay is within 12 hours either way.
+
+The warehouse models differ from the local runner in two ways: for duplicate trip IDs the local runner keeps the first valid row in the file, while the models keep the latest by service date and arrival time (a table has no file order); and BigQuery's `PARSE_TIME` may accept some times, such as `8:00`, that the local runner rejects.
 
 ## Ideal project roadmap
 

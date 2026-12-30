@@ -8,9 +8,14 @@ sources:
       - name: trips
         description: Raw trip records exposed from licensed files in Google Cloud Storage.
         columns:
+          # Warn only: bad rows are expected here and are quarantined by the staging models.
           - name: trip_id
             tests:
-              - not_null
+              - not_null:
+                  config:
+                    severity: warn
           - name: service_date
             tests:
-              - not_null
+              - not_null:
+                  config:
+                    severity: warn

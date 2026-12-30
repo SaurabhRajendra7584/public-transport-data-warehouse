@@ -1,6 +1,7 @@
 import csv
 import json
 import math
+import re
 import shutil
 from collections import defaultdict
 from datetime import date, datetime, time, timezone
@@ -31,8 +32,29 @@ GOLD_COLUMNS = (
 )
 
 
-def _clock(value: str) -> time:
+CLOCK_PATTERN = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+DATE_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _clock(value: str, column: str) -> time:
+    if not CLOCK_PATTERN.fullmatch(value):
+        raise ValueError(f"invalid {column}: expected HH:MM")
     return time.fromisoformat(value)
+
+
+def _check_date(value: str) -> None:
+    if not DATE_PATTERN.fullmatch(value):
+        raise ValueError("invalid service_date: expected YYYY-MM-DD")
+    date.fromisoformat(value)
+
+
+def _arrival_delay(scheduled: time, actual: time) -> int:
+    """Minutes late (negative if early), taking the nearest day across midnight.
+
+    Valid while the true difference is within -12h to +12h.
+    """
+    difference = (actual.hour * 60 + actual.minute) - (scheduled.hour * 60 + scheduled.minute)
+    return (difference + 720) % 1440 - 720
 
 
 def transform(input_path: Path, output_path: Path) -> dict[str, Any]:
@@ -62,11 +84,11 @@ def transform(input_path: Path, output_path: Path) -> dict[str, Any]:
                     raise ValueError("required value is empty")
                 if row["trip_id"] in seen:
                     raise ValueError("duplicate trip_id")
-                date.fromisoformat(row["service_date"])
-                scheduled_departure = _clock(row["scheduled_departure"])
-                actual_departure = _clock(row["actual_departure"])
-                scheduled_arrival = _clock(row["scheduled_arrival"])
-                actual_arrival = _clock(row["actual_arrival"])
+                _check_date(row["service_date"])
+                _clock(row["scheduled_departure"], "scheduled_departure")
+                _clock(row["actual_departure"], "actual_departure")
+                scheduled_arrival = _clock(row["scheduled_arrival"], "scheduled_arrival")
+                actual_arrival = _clock(row["actual_arrival"], "actual_arrival")
                 passenger_count = int(row["passenger_count"])
                 fare_amount = round(float(row["fare_amount"]), 2)
                 if passenger_count < 0:
@@ -74,13 +96,7 @@ def transform(input_path: Path, output_path: Path) -> dict[str, Any]:
                 if not math.isfinite(fare_amount) or fare_amount < 0:
                     raise ValueError("fare_amount must be zero or greater")
 
-                scheduled_offset = scheduled_arrival.hour * 60 + scheduled_arrival.minute
-                actual_offset = actual_arrival.hour * 60 + actual_arrival.minute
-                if scheduled_arrival < scheduled_departure:
-                    scheduled_offset += 24 * 60
-                if actual_arrival < actual_departure:
-                    actual_offset += 24 * 60
-                delay = actual_offset - scheduled_offset
+                delay = _arrival_delay(scheduled_arrival, actual_arrival)
                 accepted.append(
                     {
                         **row,
